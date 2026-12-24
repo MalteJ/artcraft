@@ -35,7 +35,7 @@ system functions, and starts each app once on a newer macOS. It cannot test on C
 ## Build
 
 On GitHub: **Actions > Build Catalina apps > Run workflow**. New upstream releases are also picked
-up every Monday.
+up every Monday; after a release, the workflow commits the versions to `versions.json`.
 
 On a Mac with the Apple command line tools, Rust and `gh`:
 
