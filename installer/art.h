@@ -64,6 +64,22 @@ static void drawGlyph(NSString *key, NSColor *ground) {
     box(68, 24, 14, 14, 3);
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(20, 61, 10, 10)] fill];
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(70, 61, 10, 10)] fill];
+  } else if ([key isEqual:@"filmcraft"]) {   // clips on a timeline with the playhead
+    box(20, 58, 34, 14, 4);
+    box(59, 58, 21, 14, 4);
+    box(20, 38, 20, 14, 4);
+    box(45, 38, 35, 14, 4);
+    [ground set];
+    box(61, 22, 9, 58, 4.5);
+    [NSColor.whiteColor set];
+    box(63.5, 22, 4, 54, 2);
+    NSBezierPath *head = line(3);
+    [head moveToPoint:NSMakePoint(58, 82)];
+    [head lineToPoint:NSMakePoint(73, 82)];
+    [head lineToPoint:NSMakePoint(65.5, 73)];
+    [head closePath];
+    [head fill];
+    [head stroke];
   } else {   // the installer: arrow into a tray
     NSBezierPath *p = line(8);
     [p moveToPoint:NSMakePoint(50, 77)];
@@ -82,6 +98,7 @@ static void drawGlyph(NSString *key, NSColor *ground) {
 static NSImage *tile(NSString *key, CGFloat size, CGFloat margin) {
   NSDictionary *colors = @{
     @"photocraft" : @[ rgb(0x2FA8A0), rgb(0x14645F) ], @"designcraft" : @[ rgb(0xE0709A), rgb(0x9C2F5E) ],
+    @"filmcraft" : @[ rgb(0xB074D8), rgb(0x623090) ],
     @"pdfcraft" : @[ rgb(0xE98A4B), rgb(0xB34A1C) ], @"vectorcraft" : @[ rgb(0x7C86E8), rgb(0x4048A8) ],
   };
   NSArray<NSColor *> *c = colors[key] ?: @[ rgb(0x4A5A78), rgb(0x1E2638) ];

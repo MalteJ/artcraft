@@ -1,6 +1,6 @@
 # Craft apps for macOS 10.15 Catalina (Intel)
 
-Unofficial Catalina builds of four open-source apps by [storytold](https://github.com/storytold):
+Unofficial Catalina builds of five open-source apps by [storytold](https://github.com/storytold):
 
 | App | For |
 |---|---|
@@ -8,6 +8,7 @@ Unofficial Catalina builds of four open-source apps by [storytold](https://githu
 | [DesignCraft](https://github.com/storytold/designcraft) | Page layout |
 | [PdfCraft](https://github.com/storytold/pdfcraft) | Reading and editing PDFs |
 | [VectorCraft](https://github.com/storytold/vectorcraft) | Vector graphics |
+| [FilmCraft](https://github.com/storytold/filmcraft) | Video editing |
 
 The official downloads need macOS 11. This repository contains only build scripts; the sources are
 downloaded from upstream during the build. It is not affiliated with or endorsed by the ArtCraft team.

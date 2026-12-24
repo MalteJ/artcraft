@@ -50,6 +50,7 @@ static NSArray<CraftApp *> *allApps(void) {
     @[ @"designcraft", @"DesignCraft", L(@"Page layout", @"Layout und Satz") ],
     @[ @"pdfcraft", @"PdfCraft", L(@"Read and edit PDFs", @"PDFs lesen und bearbeiten") ],
     @[ @"vectorcraft", @"VectorCraft", L(@"Vector graphics", @"Vektorgrafik") ],
+    @[ @"filmcraft", @"FilmCraft", L(@"Video editing", @"Videoschnitt") ],
     @[ @"installer", @"Craft Installer", L(@"A new version of this app", @"Eine neue Version dieses Programms") ],
   ];
   NSMutableArray *apps = [NSMutableArray array];

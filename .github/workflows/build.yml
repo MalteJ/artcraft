@@ -6,7 +6,7 @@ on:
       app:
         description: App to build
         type: choice
-        options: [all, photocraft, designcraft, pdfcraft, vectorcraft]
+        options: [all, photocraft, designcraft, pdfcraft, vectorcraft, filmcraft]
         default: all
       tag:
         description: Upstream tag (empty = latest release; needs a single app)
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: catalina-builds
+  group: catalina-builds-${{ inputs.app || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -76,12 +76,18 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/versions.sh > versions.json
-          cat versions.json
-          git add versions.json
-          if git diff --cached --quiet; then echo "no new versions"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Record released versions"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          # Another run may push at the same time: start over from the new state then.
+          for _ in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            scripts/versions.sh > versions.json
+            cat versions.json
+            git add versions.json
+            if git diff --cached --quiet; then echo "no new versions"; exit 0; fi
+            git commit -m "Record released versions"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 10
+          done
+          exit 1
