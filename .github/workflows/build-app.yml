@@ -33,7 +33,11 @@ jobs:
         run: scripts/smoke-test.sh "$(find "work/$APP/target/macos-package" -maxdepth 1 -name '*.app' | head -n 1)"
       - name: Checksums
         run: cd dist && shasum -a 256 ./*.dmg | sed 's| \./| |' | tee "$APP-SHA256SUMS.txt"
-      - uses: actions/upload-artifact@v7
+      # A short network failure must not throw away hours of building, so the upload gets three tries.
+      - name: Upload
+        id: upload1
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.app }}
           path: |
@@ -42,6 +46,38 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+          overwrite: true
+      - if: steps.upload1.outcome == 'failure'
+        run: sleep 60
+      - name: Upload (second try)
+        id: upload2
+        if: steps.upload1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.app }}
+          path: |
+            dist/*.dmg
+            dist/*-SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+      - if: steps.upload2.outcome == 'failure'
+        run: sleep 300
+      - name: Upload (third try)
+        id: upload3
+        if: steps.upload2.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.app }}
+          path: |
+            dist/*.dmg
+            dist/*-SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   release:
     needs: build
