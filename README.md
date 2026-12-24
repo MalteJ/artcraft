@@ -17,7 +17,7 @@ downloaded from upstream during the build. It is not affiliated with or endorsed
 1. Download **Craft-Installer** from [Releases](../../releases) and unzip it.
 2. The first time, open it with **right-click > Open** (it is not notarized by Apple).
 3. Pick the apps to install. The installer looks for new versions each time it starts and updates
-   the apps with one click; the old version goes to the Trash.
+   the apps with one click; the old version goes to the Trash. It also updates itself.
 
 You can also download an app's `.dmg` from Releases yourself.
 

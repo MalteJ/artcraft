@@ -34,8 +34,12 @@ static NSError *fail(NSString *message) {
 @end
 
 @implementation CraftApp
-- (NSString *)identifier { return [@"ai.storyteller." stringByAppendingString:self.key]; }
+- (BOOL)isInstaller { return [self.key isEqual:@"installer"]; }
+- (NSString *)identifier {
+  return self.isInstaller ? @"io.github.maltej.craft-installer" : [@"ai.storyteller." stringByAppendingString:self.key];
+}
 - (BOOL)updatable {
+  if (self.isInstaller && !self.installed) return NO;
   return self.available && (!self.installed || [self.installed compare:self.available options:NSNumericSearch] == NSOrderedAscending);
 }
 @end
@@ -46,6 +50,7 @@ static NSArray<CraftApp *> *allApps(void) {
     @[ @"designcraft", @"DesignCraft", L(@"Page layout", @"Layout und Satz") ],
     @[ @"pdfcraft", @"PdfCraft", L(@"Read and edit PDFs", @"PDFs lesen und bearbeiten") ],
     @[ @"vectorcraft", @"VectorCraft", L(@"Vector graphics", @"Vektorgrafik") ],
+    @[ @"installer", @"Craft Installer", L(@"A new version of this app", @"Eine neue Version dieses Programms") ],
   ];
   NSMutableArray *apps = [NSMutableArray array];
   for (NSArray *r in rows) {
@@ -62,7 +67,6 @@ typedef void (^Progress)(NSString *text, double fraction);   // fraction < 0: un
 
 @interface Engine : NSObject <NSURLSessionDownloadDelegate>
 @property(copy) Progress progress;
-@property(copy) NSString *newerInstaller;   // set by refresh when a newer Craft Installer exists
 @end
 
 @implementation Engine {
@@ -80,6 +84,16 @@ typedef void (^Progress)(NSString *text, double fraction);   // fraction < 0: un
 
 - (void)findInstalled:(CraftApp *)app {
   app.installed = app.installedPath = nil;
+  if (app.isInstaller) {
+    NSBundle *own = NSBundle.mainBundle;
+    if (![own.bundleIdentifier isEqual:app.identifier]) return;
+    app.installed = own.infoDictionary[@"CFBundleShortVersionString"];
+    // macOS runs a freshly downloaded app from a read-only copy; the update then goes to the apps folder.
+    BOOL inPlace = ![own.bundlePath containsString:@"/AppTranslocation/"] &&
+        [NSFileManager.defaultManager isWritableFileAtPath:own.bundlePath.stringByDeletingLastPathComponent];
+    app.installedPath = inPlace ? own.bundlePath : [self.appsFolder stringByAppendingPathComponent:@"Craft Installer.app"];
+    return;
+  }
   for (NSString *dir in @[ self.appsFolder, @"/Applications" ]) {
     if (NSProcessInfo.processInfo.environment[@"CRAFT_APPS_DIR"] && ![dir isEqual:self.appsFolder]) continue;
     NSString *path = [dir stringByAppendingPathComponent:[app.name stringByAppendingString:@".app"]];
@@ -126,15 +140,9 @@ typedef void (^Progress)(NSString *text, double fraction);   // fraction < 0: un
     return NO;
   }
   for (CraftApp *app in apps) { app.available = nil; app.image = app.checksums = nil; }
-  NSString *own = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"0";
   for (NSDictionary *release in releases) {
     if ([release[@"draft"] boolValue] || [release[@"prerelease"] boolValue]) continue;
     NSString *tag = release[@"tag_name"];
-    if ([tag hasPrefix:@"installer-v"]) {
-      NSString *version = [tag substringFromIndex:11];
-      if ([self.newerInstaller ?: own compare:version options:NSNumericSearch] == NSOrderedAscending) self.newerInstaller = version;
-      continue;
-    }
     for (CraftApp *app in apps) {
       NSString *prefix = [app.key stringByAppendingString:@"-v"];
       if (![tag hasPrefix:prefix]) continue;
@@ -143,7 +151,7 @@ typedef void (^Progress)(NSString *text, double fraction);   // fraction < 0: un
       NSURL *image = nil, *sums = nil;
       for (NSDictionary *asset in release[@"assets"]) {
         NSURL *url = [NSURL URLWithString:asset[@"browser_download_url"]];
-        if ([asset[@"name"] hasSuffix:@".dmg"]) image = url;
+        if ([asset[@"name"] hasSuffix:app.isInstaller ? @".zip" : @".dmg"]) image = url;
         if ([asset[@"name"] hasSuffix:@"SHA256SUMS.txt"]) sums = url;
       }
       if (image && sums) { app.available = version; app.image = image; app.checksums = sums; }
@@ -217,11 +225,12 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
   NSFileManager *fm = NSFileManager.defaultManager;
   if (!app.image) { *error = fail(L(@"There is no release for this app yet.", @"Für diese App gibt es noch kein Release.")); return NO; }
   NSString *busy = [NSString stringWithFormat:L(@"%@ is open. Quit it and try again.", @"%@ ist geöffnet. Beende die App und versuche es noch einmal."), app.name];
-  if ([NSRunningApplication runningApplicationsWithBundleIdentifier:app.identifier].count) { *error = fail(busy); return NO; }
+  BOOL (^open)(void) = ^BOOL { return !app.isInstaller && [NSRunningApplication runningApplicationsWithBundleIdentifier:app.identifier].count; };
+  if (open()) { *error = fail(busy); return NO; }
 
   NSURL *temp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
   NSString *mount = [temp.path stringByAppendingPathComponent:@"volume"];
-  NSString *folder = self.appsFolder;
+  NSString *folder = app.installedPath.stringByDeletingLastPathComponent ?: self.appsFolder;
   NSString *staged = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@".%@-%@.app", app.name, NSUUID.UUID.UUIDString]];
   if (![fm createDirectoryAtPath:mount withIntermediateDirectories:YES attributes:nil error:error]) return NO;
   if (![fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:error]) return NO;
@@ -243,9 +252,11 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
     }
 
     self.progress(L(@"Installing…", @"Wird installiert …"), -1);
-    mounted = run(@"/usr/bin/hdiutil", @[ @"attach", @"-nobrowse", @"-readonly", @"-noautoopen", @"-mountpoint", mount, image.path ]);
+    BOOL unpacked;
+    if (app.isInstaller) unpacked = run(@"/usr/bin/ditto", @[ @"-x", @"-k", image.path, mount ]);
+    else unpacked = mounted = run(@"/usr/bin/hdiutil", @[ @"attach", @"-nobrowse", @"-readonly", @"-noautoopen", @"-mountpoint", mount, image.path ]);
     NSString *source = [mount stringByAppendingPathComponent:[app.name stringByAppendingString:@".app"]];
-    if (!mounted || !run(@"/usr/bin/ditto", @[ source, staged ])) {
+    if (!unpacked || !run(@"/usr/bin/ditto", @[ source, staged ])) {
       *error = fail(L(@"The app could not be copied.", @"Die App konnte nicht kopiert werden."));
       break;
     }
@@ -254,7 +265,7 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
       *error = fail(L(@"The app in the download is not intact.", @"Die App im Download ist nicht intakt."));
       break;
     }
-    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:app.identifier].count) { *error = fail(busy); break; }
+    if (open()) { *error = fail(busy); break; }
 
     // The old version goes to the Trash; if the new one cannot take its place, it comes back.
     NSString *final = app.installedPath ?: [folder stringByAppendingPathComponent:[app.name stringByAppendingString:@".app"]];
@@ -269,7 +280,7 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
   if (mounted) run(@"/usr/bin/hdiutil", @[ @"detach", @"-force", mount ]);
   if ([fm fileExistsAtPath:staged]) [fm removeItemAtPath:staged error:nil];
   [fm removeItemAtURL:temp error:nil];
-  [self findInstalled:app];
+  if (!app.isInstaller) [self findInstalled:app];
   return ok;
 }
 @end
@@ -338,7 +349,9 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
 @implementation Controller {
   NSWindow *_window;
   Engine *_engine;
-  NSArray<Row *> *_rows;
+  NSArray<Row *> *_rows;   // the apps
+  Row *_own;               // this installer; its card only shows when there is a new version
+  NSView *_ownCard, *_root;
   NSTextField *_state;
   Pill *_check, *_updateAll;
   dispatch_queue_t _queue;
@@ -409,8 +422,8 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
   bar.itemArray.firstObject.submenu = menu;
   NSApp.mainMenu = bar;
 
-  NSVisualEffectView *root = [NSVisualEffectView new];
-  root.material = NSVisualEffectMaterialUnderWindowBackground;
+  // No NSVisualEffectView here: Catalina draws labels and buttons inside one as see-through boxes.
+  NSView *root = [NSView new];
   NSTextField *title = label(L(@"Craft Apps", @"Craft-Apps"), 24, NSFontWeightBold, NSColor.labelColor);
   _state = label(@"", 12, NSFontWeightRegular, NSColor.secondaryLabelColor);
   _state.selectable = YES;
@@ -423,9 +436,18 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
   for (CraftApp *app in allApps()) {
     Row *row = [Row new];
     row.app = app;
-    [rows addObject:row];
-    [cards addObject:[self cardFor:row]];
+    NSView *card = [self cardFor:row];
+    if (app.isInstaller) {
+      _own = row;
+      _ownCard = card;
+      card.hidden = YES;
+      [cards insertObject:card atIndex:0];
+    } else {
+      [rows addObject:row];
+      [cards addObject:card];
+    }
   }
+  _root = root;
   _rows = rows;
   NSStackView *list = [NSStackView stackViewWithViews:cards];
   list.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -467,7 +489,7 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
-  for (Row *row in _rows) {
+  for (Row *row in [_rows arrayByAddingObject:_own]) {
     if (!row.installing) continue;
     NSAlert *alert = [NSAlert new];
     alert.messageText = L(@"An installation is still running.", @"Es läuft noch eine Installation.");
@@ -481,11 +503,18 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
 
 - (void)show {
   NSInteger updates = 0;
-  for (Row *row in _rows) {
+  BOOL hideOwn = !_own.app.updatable;
+  if (_ownCard.hidden != hideOwn) {
+    _ownCard.hidden = hideOwn;
+    NSRect frame = [_window frameRectForContentRect:NSMakeRect(0, 0, _root.fittingSize.width, _root.fittingSize.height)];
+    frame.origin = NSMakePoint(NSMinX(_window.frame), NSMaxY(_window.frame) - NSHeight(frame));   // keep the top edge
+    [_window setFrame:frame display:YES];
+  }
+  for (Row *row in [_rows arrayByAddingObject:_own]) {
     CraftApp *app = row.app;
     if (row.installing) continue;
     BOOL update = app.installed && app.updatable;
-    updates += update;
+    if (row != _own) updates += update;
     row.status.textColor = update ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
     if (update) row.status.stringValue = [NSString stringWithFormat:L(@"Update: %@ → %@", @"Update: %@ → %@"), app.installed, app.available];
     else if (app.installed) row.status.stringValue = [NSString stringWithFormat:L(@"Version %@ installed", @"Version %@ installiert"), app.installed];
@@ -494,11 +523,12 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
     row.status.toolTip = nil;
     row.button.title = update ? L(@"Update", @"Aktualisieren") : app.installed ? L(@"Open", @"Öffnen") : L(@"Install", @"Installieren");
     row.button.strong = app.updatable;
-    row.button.enabled = app.installed || app.available;
+    row.button.enabled = row == _own ? _working == 0 : (app.installed || app.available) && !_own.installing;
     [row.button invalidateIntrinsicContentSize];
     row.button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", row.button.title, app.name];
   }
   _updateAll.hidden = updates < 2;
+  _updateAll.enabled = !_own.installing;
   _check.enabled = _working == 0;
 }
 
@@ -506,7 +536,7 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
   if (_working) return;
   _state.stringValue = L(@"Looking for new versions…", @"Suche nach neuen Versionen …");
   NSMutableArray *apps = [NSMutableArray array];
-  for (Row *row in _rows) { [_engine findInstalled:row.app]; [apps addObject:row.app]; }
+  for (Row *row in [_rows arrayByAddingObject:_own]) { [_engine findInstalled:row.app]; [apps addObject:row.app]; }
   _working++;
   [self show];
   for (Row *row in _rows) row.button.enabled = NO;
@@ -518,8 +548,6 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
       if (ok) self->_checked = YES;
       NSString *time = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
       if (!ok) self->_state.stringValue = [NSString stringWithFormat:L(@"Could not check: %@", @"Suche fehlgeschlagen: %@"), error.localizedDescription];
-      else if (self->_engine.newerInstaller) self->_state.stringValue = [NSString stringWithFormat:
-          L(@"New Craft Installer %@: github.com/%@/releases", @"Neuer Craft Installer %@: github.com/%@/releases"), self->_engine.newerInstaller, REPO];
       else self->_state.stringValue = [NSString stringWithFormat:L(@"For macOS Catalina · Last checked %@", @"Für macOS Catalina · Zuletzt geprüft um %@"), time];
       self->_state.toolTip = self->_state.stringValue;
       [self show];
@@ -528,11 +556,22 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
 }
 
 - (void)act:(NSButton *)sender {
+  if (sender == _own.button) { [self install:_own]; return; }
   for (Row *row in _rows) {
     if (row.button != sender) continue;
     if (row.app.updatable) [self install:row];
     else if (row.app.installedPath) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:row.app.installedPath]];
   }
+}
+
+// The new version is in place: start it as soon as this process has ended.
+- (void)relaunch {
+  NSTask *task = [NSTask new];
+  task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+  task.arguments = @[ @"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", @"relaunch",
+                      @(NSProcessInfo.processInfo.processIdentifier).stringValue, _own.app.installedPath ];
+  [task launchAndReturnError:nil];
+  [NSApp terminate:nil];
 }
 
 - (void)updateAll:(id)sender {
@@ -566,6 +605,7 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
       [row.bar stopAnimation:nil];
       row.bar.hidden = YES;
       row.button.hidden = NO;
+      if (ok && row == self->_own) { [self relaunch]; return; }
       [self show];
       if (!ok) {
         row.status.stringValue = row.status.toolTip = error.localizedDescription;
@@ -587,7 +627,6 @@ static int commandLine(NSArray<NSString *> *args) {
   if ([args[1] isEqual:@"--list"]) {
     for (CraftApp *a in apps)
       printf("%s installed=%s available=%s update=%d\n", a.key.UTF8String, (a.installed ?: @"-").UTF8String, (a.available ?: @"-").UTF8String, a.updatable);
-    if (engine.newerInstaller) printf("installer available=%s\n", engine.newerInstaller.UTF8String);
     return 0;
   }
   for (CraftApp *a in apps) {

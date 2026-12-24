@@ -24,4 +24,5 @@ iconutil -c icns -o "$APP/Contents/Resources/CraftInstaller.icns" "$TMP/icon.ico
 codesign --force --sign - "$APP"
 python3 "$BASE/scripts/audit.py" "$APP"
 ditto -c -k --keepParent "$APP" "$ZIP"
+(cd "$DIST" && shasum -a 256 "$(basename "$ZIP")" > installer-SHA256SUMS.txt)
 ls -lh "$ZIP"

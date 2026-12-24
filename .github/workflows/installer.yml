@@ -32,5 +32,5 @@ jobs:
         run: |
           tag="installer-v$(cat installer/VERSION)"
           if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released"; exit 0; fi
-          gh release create "$tag" dist/Craft-Installer-*.zip --target "$GITHUB_SHA" --title "Craft Installer $(cat installer/VERSION)" \
+          gh release create "$tag" dist/Craft-Installer-*.zip dist/installer-SHA256SUMS.txt --target "$GITHUB_SHA" --title "Craft Installer $(cat installer/VERSION)" \
             --notes "Installs and updates the Catalina builds of PhotoCraft, DesignCraft, PdfCraft and VectorCraft. Needs an Intel Mac with macOS 10.15 or newer. Open it the first time with right-click > Open."
