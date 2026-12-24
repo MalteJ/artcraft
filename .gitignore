@@ -1,0 +1,11 @@
+# App sources and build output are never part of this repository.
+/work/
+/dist/
+/catalina/
+/deps/
+/photocraft/
+/designcraft/
+/pdfcraft/
+/vectorcraft/
+__pycache__/
+.DS_Store

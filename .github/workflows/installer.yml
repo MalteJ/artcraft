@@ -1,0 +1,36 @@
+name: Release Craft Installer
+
+# Publishes installer-v<VERSION> when installer/VERSION names a version that is not released yet.
+on:
+  push:
+    branches: [main]
+    paths: [installer/**, scripts/build-installer.sh, .github/workflows/installer.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installer
+
+jobs:
+  installer:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: scripts/build-installer.sh
+      - name: Check that it starts and reads the releases
+        run: |
+          "dist/Craft Installer.app/Contents/MacOS/CraftInstaller" --list
+          scripts/smoke-test.sh "dist/Craft Installer.app"
+      - name: Publish
+        run: |
+          tag="installer-v$(cat installer/VERSION)"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released"; exit 0; fi
+          gh release create "$tag" dist/Craft-Installer-*.zip --target "$GITHUB_SHA" --title "Craft Installer $(cat installer/VERSION)" \
+            --notes "Installs and updates the Catalina builds of PhotoCraft, DesignCraft, PdfCraft and VectorCraft. Needs an Intel Mac with macOS 10.15 or newer. Open it the first time with right-click > Open."

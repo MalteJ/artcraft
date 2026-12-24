@@ -1,0 +1,72 @@
+name: Build one app
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs upstream code, so it only gets a read-only token.
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: scripts/build.sh "$APP" "$TAG"
+      - name: Smoke test
+        run: scripts/smoke-test.sh "$(find "work/$APP/target/macos-package" -maxdepth 1 -name '*.app' | head -n 1)"
+      - name: Checksums
+        run: cd dist && shasum -a 256 ./*.dmg | sed 's| \./| |' | tee "$APP-SHA256SUMS.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.app }}
+          path: |
+            dist/*.dmg
+            dist/*-SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.app }}
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ inputs.app }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cat > notes.md <<EOF
+          Unofficial build of [$APP $TAG](https://github.com/storytold/$APP/releases/tag/$TAG) for Intel Macs with macOS 10.15 Catalina.
+          Not affiliated with the ArtCraft team. Ad-hoc signed, not notarized: open it the first time with right-click > Open.
+          Do not use the app's built-in updater; it installs the official version, which needs macOS 11.
+          EOF
+          if gh release view "$APP-$TAG" >/dev/null 2>&1; then
+            gh release upload "$APP-$TAG" dist/* --clobber
+          else
+            gh release create "$APP-$TAG" dist/* --title "$APP $TAG for Catalina" --notes-file notes.md
+          fi
