@@ -256,7 +256,8 @@ static BOOL run(NSString *tool, NSArray<NSString *> *args) {
     if (app.isInstaller) unpacked = run(@"/usr/bin/ditto", @[ @"-x", @"-k", image.path, mount ]);
     else unpacked = mounted = run(@"/usr/bin/hdiutil", @[ @"attach", @"-nobrowse", @"-readonly", @"-noautoopen", @"-mountpoint", mount, image.path ]);
     NSString *source = [mount stringByAppendingPathComponent:[app.name stringByAppendingString:@".app"]];
-    if (!unpacked || !run(@"/usr/bin/ditto", @[ source, staged ])) {
+    // The disk image adds Finder information to every file, and codesign rejects an app that has it.
+    if (!unpacked || !run(@"/usr/bin/ditto", @[ @"--norsrc", @"--noextattr", source, staged ])) {
       *error = fail(L(@"The app could not be copied.", @"Die App konnte nicht kopiert werden."));
       break;
     }
@@ -519,10 +520,12 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
     if (update) row.status.stringValue = [NSString stringWithFormat:L(@"Update: %@ → %@", @"Update: %@ → %@"), app.installed, app.available];
     else if (app.installed) row.status.stringValue = [NSString stringWithFormat:L(@"Version %@ installed", @"Version %@ installiert"), app.installed];
     else if (app.available) row.status.stringValue = [NSString stringWithFormat:L(@"Version %@ available", @"Version %@ verfügbar"), app.available];
-    else row.status.stringValue = _checked ? L(@"No release yet", @"Noch kein Release") : L(@"Not installed", @"Nicht installiert");
+    else row.status.stringValue = _checked ? L(@"Not available yet", @"Noch nicht verfügbar") : L(@"Not installed", @"Nicht installiert");
     row.status.toolTip = nil;
     row.button.title = update ? L(@"Update", @"Aktualisieren") : app.installed ? L(@"Open", @"Öffnen") : L(@"Install", @"Installieren");
     row.button.strong = app.updatable;
+    row.button.hidden = !app.installed && !app.available;   // nothing to install or open
+    row.status.superview.needsDisplay = YES;
     row.button.enabled = row == _own ? _working == 0 : (app.installed || app.available) && !_own.installing;
     [row.button invalidateIntrinsicContentSize];
     row.button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", row.button.title, app.name];
@@ -592,6 +595,7 @@ static void put(NSView *parent, NSArray<NSView *> *views, NSArray<NSLayoutConstr
     self->_engine.progress = ^(NSString *text, double fraction) {
       dispatch_async(dispatch_get_main_queue(), ^{
         row.status.stringValue = text;
+        row.status.superview.needsDisplay = YES;
         row.bar.indeterminate = fraction < 0;
         if (fraction >= 0) row.bar.doubleValue = fraction;
         else [row.bar startAnimation:nil];
